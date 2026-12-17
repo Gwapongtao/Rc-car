@@ -71,12 +71,23 @@ const Map<String, String> soundAlikes = {
   // right
   'write': 'right', 'rite': 'right', 'ride': 'right', 'wright': 'right',
   'rights': 'right', 'riot': 'right', 'righ': 'right', 'bright': 'right',
+  // three (the timed move is 2 s; "three"/"five seconds" still work too)
+  '3': 'three', '3s': 'three seconds', 'tree': 'three', 'threes': 'three',
+  'free': 'three', 'thre': 'three',
   // five
-  '5': 'five', '5s': 'five', 'fife': 'five', 'fives': 'five',
-  // drift
-  'drifts': 'drift', 'drifting': 'drift', 'drifted': 'drift', 'rift': 'drift',
-  'drip': 'drift', 'thrift': 'drift', 'spin': 'drift', 'spinning': 'drift',
-  'rotate': 'drift', 'swing': 'drift',
+  '5': 'five', '5s': 'five seconds', 'fife': 'five', 'fives': 'five',
+  // other numbers (for "forward three" = three short moves)
+  '2': 'two', '4': 'four', '2s': 'two seconds', '4s': 'four seconds',
+  'sec': 'seconds', 'secs': 'seconds',
+  // new moves
+  'repeat': 'again', 'repeats': 'again', 'gain': 'again',
+  'wheel': 'wheels', 'steer': 'wheels', 'steering': 'wheels',
+  'tires': 'wheels', 'tyres': 'wheels',
+  'centre': 'straight', 'center': 'straight', 'middle': 'straight',
+  'zigzags': 'zigzag', 'circles': 'circle', 'donut': 'circle',
+  'parking': 'park', 'parked': 'park', 'dancing': 'dance', 'party': 'dance',
+  'uturn': 'u turn',
+  'tests': 'test', 'testing': 'test', 'demo': 'test',
   // off
   'of': 'off', 'auf': 'off', 'offf': 'off',
 };
@@ -96,6 +107,8 @@ const Map<String, String> splitWords = {
   'turn of': 'turn off',
   'turnoff': 'turn off',
   'turnon': 'turn on',
+  'zig zag': 'zigzag',
+  'you turn': 'u turn',
 };
 
 /// The real command words. A heard word that is ONE letter away from a
@@ -108,6 +121,15 @@ const List<String> commandWords = [
   'left',
   'right',
   'five',
+  'three',
+  'again',
+  'around',
+  'wheels',
+  'straight',
+  'zigzag',
+  'circle',
+  'park',
+  'dance',
   'engine',
   'turn',
   'off',
@@ -116,7 +138,6 @@ const List<String> commandWords = [
   'switch',
   'shutdown',
   'seconds',
-  'drift',
 ];
 
 int _editDistance(String a, String b) {
@@ -150,20 +171,24 @@ List<String> normalizeHeardWords(String sentence) {
   splitWords.forEach((from, to) {
     text = ' $text '.replaceAll(' $from ', ' $to ').trim();
   });
-  return text.split(' ').map((w) {
-    final alike = soundAlikes[w];
-    if (alike != null) return alike;
-    if (commandWords.contains(w) || w.length < 4) return w;
-    for (final c in commandWords) {
-      final allowed = c.length >= 7 ? 2 : (c.length >= 4 ? 1 : 0);
-      if (allowed > 0 &&
-          (c.length - w.length).abs() <= allowed &&
-          _editDistance(w, c) <= allowed) {
-        return c;
-      }
-    }
-    return w;
-  }).toList();
+  return text
+      .split(' ')
+      .map((w) {
+        final alike = soundAlikes[w];
+        if (alike != null) return alike;
+        if (commandWords.contains(w) || w.length < 4) return w;
+        for (final c in commandWords) {
+          final allowed = c.length >= 7 ? 2 : (c.length >= 4 ? 1 : 0);
+          if (allowed > 0 &&
+              (c.length - w.length).abs() <= allowed &&
+              _editDistance(w, c) <= allowed) {
+            return c;
+          }
+        }
+        return w;
+      })
+      .expand((w) => w.split(' '))
+      .toList();
 }
 
 /// Turns the recognised words into a command for the ESP32, or null.
@@ -171,14 +196,22 @@ List<String> normalizeHeardWords(String sentence) {
 ///   "start" / "engine on" / "turn on"          -> START
 ///   "turn off" / "engine off" / "shut down"    -> OFF
 ///   "stop"                                     -> STOP
-///   "5 seconds forward" / "5s forward"         -> FWD5
-///   "forward"                                  -> FWD   (short 1 s move)
-///   "5 seconds backward"                       -> BACK5
-///   "backward"                                 -> BACK  (short 1 s move)
+///   "2 seconds forward" / "2s forward"         -> FWD5  (2 s; "3"/"5 seconds" too)
+///   "forward"                                  -> FWD   (1 s move + brake)
+///   "2 seconds backward"                       -> BACK5
+///   "backward"                                 -> BACK  (1 s move + double brake)
 ///   "forward left" / "forward right"           -> FWD_LEFT / FWD_RIGHT (1 s)
 ///   "backward left" / "backward right"         -> BACK_LEFT / BACK_RIGHT (1 s)
-///   "drift left" / "turn left" / "spin left"   -> DRIFT_LEFT  (nose to the left)
-///   "drift right" / "turn right"               -> DRIFT_RIGHT (nose to the right)
+///   "turn around" / "U-turn" (+ "right")       -> UTURN_LEFT / UTURN_RIGHT
+///   "forward three" / "backward two" (2 to 5)  -> FWD_STEPS_3 / BACK_STEPS_2
+///   "wheels left/right/straight"               -> WHEELS_LEFT / _RIGHT / _STRAIGHT
+///   "zigzag"                                   -> ZIGZAG
+///   "circle" / "circle left"                   -> CIRCLE_RIGHT / CIRCLE_LEFT
+///   "park" / "park left"                       -> PARK_RIGHT / PARK_LEFT
+///   "dance"                                    -> DANCE
+///   "again" / "repeat"                         -> AGAIN (the app repeats the last move)
+///   "go back"                                  -> BACK
+///   "test"                                     -> TEST_ALL (every command, one by one)
 String? parseVoiceCommand(String sentence) {
   final list = normalizeHeardWords(sentence);
   final text = list.join(' ');
@@ -210,25 +243,53 @@ String? parseVoiceCommand(String sentence) {
   final backward = has(['backward', 'backwards', 'back', 'reverse']);
   final left = has(['left', 'lift', 'laughed']);
   final right = has(['right', 'write', 'rite', 'ride']);
-  final five = has(['5', '5s', 'five', 'fives']);
-  if (left && right) return null; // can't be both, ask again
+  final straight = has(['straight']);
+  // A number with "seconds" is the timed 2 s move ("three"/"five" too, from habit).
+  // A number without it is that many short moves: "forward three".
+  final seconds = has(['seconds', 'second']);
+  const numbers = {'two': 2, 'three': 3, 'four': 4, 'five': 5};
+  final number = numbers.entries
+      .firstWhere((e) => words.contains(e.key),
+          orElse: () => const MapEntry('', 0))
+      .value;
+  final five = seconds && (number == 2 || number == 3 || number == 5);
+  final steps = seconds ? 0 : number;
 
-  // "drift left" / "turn left": turn the nose on the spot.
-  if ((has(['drift']) || phrase(['turn left', 'turn right'])) &&
-      (left || right)) {
-    return left ? 'DRIFT_LEFT' : 'DRIFT_RIGHT';
+  // "test": the ESP32 runs every command, one at a time.
+  if (has(['test'])) return 'TEST_ALL';
+
+  // Moves with their own word come first.
+  if (phrase(['turn around', 'u turn', 'turn round'])) {
+    return right && !left ? 'UTURN_RIGHT' : 'UTURN_LEFT';
   }
+  if (has(['wheels'])) {
+    if (left && !right) return 'WHEELS_LEFT';
+    if (right && !left) return 'WHEELS_RIGHT';
+    if (straight) return 'WHEELS_STRAIGHT';
+    return null;
+  }
+  if (has(['zigzag'])) return 'ZIGZAG';
+  if (has(['dance'])) return 'DANCE';
+  if (has(['circle'])) return left && !right ? 'CIRCLE_LEFT' : 'CIRCLE_RIGHT';
+  if (has(['park'])) return left && !right ? 'PARK_LEFT' : 'PARK_RIGHT';
+  if (left && right) return null; // can't be both, ask again
 
   if (forward && !backward) {
     if (left) return 'FWD_LEFT';
     if (right) return 'FWD_RIGHT';
-    return five ? 'FWD5' : 'FWD';
+    if (five) return 'FWD5';
+    if (steps >= 2) return 'FWD_STEPS_$steps';
+    return 'FWD';
   }
   if (backward && !forward) {
     if (left) return 'BACK_LEFT';
     if (right) return 'BACK_RIGHT';
-    return five ? 'BACK5' : 'BACK';
+    if (five) return 'BACK5';
+    if (steps >= 2) return 'BACK_STEPS_$steps';
+    return 'BACK';
   }
+  // "again" / "repeat" / "one more" with no direction: the last move again.
+  if (has(['again']) || phrase(['one more', 'one more time'])) return 'AGAIN';
   return null;
 }
 
@@ -318,10 +379,31 @@ class VoiceCommandPicker {
     _upgradable = null;
   }
 
-  static bool _isUpgrade(String from, String to) => from == 'FWD'
-      ? const ['FWD_LEFT', 'FWD_RIGHT', 'FWD5'].contains(to)
-      : from == 'BACK' &&
-          const ['BACK_LEFT', 'BACK_RIGHT', 'BACK5'].contains(to);
+  /// "forward" may still grow into a longer forward command, and
+  /// "forward three" into "forward three seconds". All of them drive
+  /// forward from the first moment, so the car never jerks.
+  static bool _isUpgrade(String from, String to) {
+    if (from == 'FWD') {
+      return const ['FWD_LEFT', 'FWD_RIGHT', 'FWD5'].contains(to) ||
+          to.startsWith('FWD_STEPS_');
+    }
+    if (from == 'BACK') {
+      return const ['BACK_LEFT', 'BACK_RIGHT', 'BACK5'].contains(to) ||
+          to.startsWith('BACK_STEPS_');
+    }
+    // "circle" / "park" / "turn around" pick a side by themselves; the
+    // side word may come a moment later ("circle ... left").
+    if (from == 'CIRCLE_RIGHT') return to == 'CIRCLE_LEFT';
+    if (from == 'PARK_RIGHT') return to == 'PARK_LEFT';
+    if (from == 'UTURN_LEFT') return to == 'UTURN_RIGHT';
+    if (from.startsWith('FWD_STEPS_')) {
+      return to == 'FWD5' || (to.startsWith('FWD_STEPS_') && to != from);
+    }
+    if (from.startsWith('BACK_STEPS_')) {
+      return to == 'BACK5' || (to.startsWith('BACK_STEPS_') && to != from);
+    }
+    return false;
+  }
 
   static bool _startsWith(List<String> words, List<String> prefix) {
     if (prefix.length > words.length) return false;
@@ -381,13 +463,32 @@ class VoiceCommandPicker {
 
       final longer = pickCommand([again(words), ...alternates.map(again)]);
       if (longer != null && _isUpgrade(up, longer)) {
+        final keepFrom = _upgradeFrom;
         _send(longer, best);
+        // "forward three" can still become "forward three seconds".
+        if (longer.contains('_STEPS_')) {
+          _upgradable = longer;
+          _upgradeFrom = keepFrom;
+          _upgradeTimer = Timer(upgradeWithin, _endUpgrade);
+        }
         return longer;
       }
     }
     if (command == null) {
       if (isFinal) flush();
       return null;
+    }
+    const sided = ['CIRCLE_RIGHT', 'PARK_RIGHT', 'UTURN_LEFT'];
+    if (sided.contains(command)) {
+      final saidSide = normalizeHeardWords(fresh(words))
+          .any((w) => w == 'left' || w == 'right');
+      _send(command, best);
+      if (!saidSide) {
+        _upgradable = command;
+        _upgradeFrom = from;
+        _upgradeTimer = Timer(upgradeWithin, _endUpgrade);
+      }
+      return command;
     }
     if ((command == 'FWD' || command == 'BACK') && instantDrive) {
       _send(command, best);
@@ -475,6 +576,16 @@ class MicRestartPolicy {
 
   bool get needsRebuild => failures >= rebuildAfter;
 
+  /// Only a missing permission stops hands-free for good. Everything else,
+  /// including "error_audio_error" (another app, a call or the camera
+  /// briefly held the mic), is retried. Before, an audio error turned the
+  /// mic off for good: one of the "mic suddenly stops" causes.
+  static bool stopsForGood(String msg) => msg == 'error_permission';
+
+  /// The mic is held by something else for a moment.
+  static bool micBusy(String msg) =>
+      msg == 'error_audio_error' || msg == 'error_recognizer_busy';
+
   /// Milliseconds to wait before the next round.
   int waitMs() => failures == 0
       ? normalWaitMs
@@ -495,6 +606,8 @@ class _CarPageState extends State<CarPage> with WidgetsBindingObserver {
 
   // ---- UDP connection to the ESP32 ----
   RawDatagramSocket? _udp;
+  Future<RawDatagramSocket>? _udpOpening; // one bind at a time
+  int _udpGeneration = 0; // bumps on every reset
   Timer? _heartbeat;
   DateTime _lastReplyAt = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _lastSocketReset = DateTime.now();
@@ -519,7 +632,9 @@ class _CarPageState extends State<CarPage> with WidgetsBindingObserver {
   bool _holdBackward = false;
   bool _holdLeft = false;
   bool _holdRight = false;
-  int _manualSpeed = 0; // controller: Slow (0) or Fast (1)
+  // Controller speed: always Slow (0). The Slow / Fast switch was removed;
+  // the value sent to the car is the same as the old default.
+  final int _manualSpeed = 0;
 
   // ---- Speech ----
   bool _speechReady = false;
@@ -538,6 +653,12 @@ class _CarPageState extends State<CarPage> with WidgetsBindingObserver {
     settle: driveSettle,
   );
   bool _restartScheduled = false;
+  // Bumps whenever the mic is stopped or rebuilt, so a restart that was
+  // waiting from before never starts a second, stray round.
+  int _micGeneration = 0;
+  bool _starting = false; // a listen() call is running
+  Future<void> _startingDone = Future.value();
+  bool _resumeHandsFree = false; // hands-free was on when the app paused
   // Mic health: if the phone's speech service stops sending anything
   // (no sound level, no words, no status) the app restarts it by itself.
   int _silentTicks = 0; // watchdog seconds with no sound or words
@@ -565,7 +686,7 @@ class _CarPageState extends State<CarPage> with WidgetsBindingObserver {
     _picker.dispose();
     _heartbeat?.cancel(); // no heartbeat = the car's failsafe stops it
     _retryTimer?.cancel();
-    _udp?.close();
+    _resetSocket(); // also cancels a socket that is still opening
     super.dispose();
   }
 
@@ -576,12 +697,34 @@ class _CarPageState extends State<CarPage> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _startHeartbeat();
+      _resumeMic();
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
+      // Remember the mic was on, so it comes back by itself. Before, the
+      // mic stayed off after the screen went off or a notification/call
+      // took over, and looked like it "suddenly stopped".
+      if (_handsFree) _resumeHandsFree = true;
       _stopEverything();
       _heartbeat?.cancel();
       _heartbeat = null;
     }
+  }
+
+  /// Back from the background: turn hands-free on again if it was on.
+  Future<void> _resumeMic() async {
+    if (!_resumeHandsFree) return;
+    _resumeHandsFree = false;
+    // Give Android a moment to hand the mic back to this app.
+    await Future.delayed(const Duration(milliseconds: 600));
+    if (!mounted || _handsFree || _pushToTalk) return;
+    if (_mode != ControlMode.voice || !_speechReady) return;
+    final life = WidgetsBinding.instance.lifecycleState;
+    if (life != null && life != AppLifecycleState.resumed) return;
+    setState(() => _handsFree = true);
+    _micPolicy.rebuilt();
+    _startWatchdog();
+    _setStatus('Mic back on.');
+    await _startListening();
   }
 
   void _setStatus(String text) {
@@ -590,22 +733,50 @@ class _CarPageState extends State<CarPage> with WidgetsBindingObserver {
 
   // ===================== UDP =====================
 
-  Future<RawDatagramSocket> _socket() async {
-    if (_udp != null) return _udp!;
-    final socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
-    socket.listen((event) {
-      if (event != RawSocketEvent.read) return;
-      final datagram = socket.receive();
-      if (datagram == null) return;
-      _onReply(utf8.decode(datagram.data, allowMalformed: true).trim());
-    });
-    _udp = socket;
-    return socket;
+  /// The UDP socket. Heartbeats, commands and controller packets all send
+  /// at the same time, so only ONE bind may run at once: before, two sends
+  /// could each open a socket and one of them was never closed (a leak
+  /// that grew every time the connection was reset).
+  Future<RawDatagramSocket> _socket() {
+    final open = _udp;
+    if (open != null) return Future.value(open);
+    return _udpOpening ??= _openSocket();
+  }
+
+  Future<RawDatagramSocket> _openSocket() async {
+    final generation = _udpGeneration;
+    try {
+      final socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+      if (generation != _udpGeneration) {
+        // Reset while we were opening: this socket is already outdated.
+        socket.close();
+        throw const SocketException('socket reset while opening');
+      }
+      socket.listen(
+        (event) {
+          if (event != RawSocketEvent.read) return;
+          final datagram = socket.receive();
+          if (datagram == null) return;
+          _onReply(utf8.decode(datagram.data, allowMalformed: true).trim());
+        },
+        // Wi-Fi gone or changed: drop the socket, the next send opens a new one.
+        onError: (Object _) {
+          if (identical(_udp, socket)) _resetSocket();
+        },
+        cancelOnError: true,
+      );
+      _udp = socket;
+      return socket;
+    } finally {
+      if (generation == _udpGeneration) _udpOpening = null;
+    }
   }
 
   /// Drops the socket so the next send makes a new one. Needed when the
   /// phone joined the ESP32 Wi-Fi after the old socket was created.
   void _resetSocket() {
+    _udpGeneration++;
+    _udpOpening = null;
     _udp?.close();
     _udp = null;
     _lastSocketReset = DateTime.now();
@@ -774,14 +945,32 @@ class _CarPageState extends State<CarPage> with WidgetsBindingObserver {
       'STOP': 'Stop',
       'FWD': 'Forward (short)',
       'BACK': 'Backward (short)',
-      'FWD5': 'Forward 5 seconds',
-      'BACK5': 'Backward 5 seconds',
+      'FWD5': 'Forward 2 seconds',
+      'BACK5': 'Backward 2 seconds',
       'FWD_LEFT': 'Forward left',
       'FWD_RIGHT': 'Forward right',
       'BACK_LEFT': 'Backward left',
       'BACK_RIGHT': 'Backward right',
-      'DRIFT_LEFT': 'Drift left (nose to the left)',
-      'DRIFT_RIGHT': 'Drift right (nose to the right)',
+      'UTURN_LEFT': 'Turn around (left)',
+      'UTURN_RIGHT': 'Turn around (right)',
+      'FWD_STEPS_2': 'Forward two',
+      'FWD_STEPS_3': 'Forward three',
+      'FWD_STEPS_4': 'Forward four',
+      'FWD_STEPS_5': 'Forward five',
+      'BACK_STEPS_2': 'Backward two',
+      'BACK_STEPS_3': 'Backward three',
+      'BACK_STEPS_4': 'Backward four',
+      'BACK_STEPS_5': 'Backward five',
+      'WHEELS_LEFT': 'Wheels left',
+      'WHEELS_RIGHT': 'Wheels right',
+      'WHEELS_STRAIGHT': 'Wheels straight',
+      'ZIGZAG': 'Zigzag',
+      'CIRCLE_LEFT': 'Circle left',
+      'CIRCLE_RIGHT': 'Circle right',
+      'PARK_LEFT': 'Park left',
+      'PARK_RIGHT': 'Park right',
+      'DANCE': 'Dance',
+      'TEST_ALL': 'Test: every command, one by one (say "stop" to end)',
     };
     return names[command] ?? command;
   }
@@ -856,7 +1045,7 @@ class _CarPageState extends State<CarPage> with WidgetsBindingObserver {
   }
 
   String _readyText() => _mode == ControlMode.voice
-      ? 'Connected to the car.\nTap the mic, or hold it while you speak.'
+      ? 'Connected to the car.\nHold the mic while you speak.'
       : 'Connected to the car.\nTap the power button to start the engine, then hold the arrows.';
 
   Future<bool> _speechCanStart() async {
@@ -874,18 +1063,11 @@ class _CarPageState extends State<CarPage> with WidgetsBindingObserver {
     return true;
   }
 
-  /// Tap: hands-free on/off (keeps listening, round after round).
-  Future<void> _onMicTap() async {
-    if (_handsFree) {
-      await _stopListening();
-      _setStatus('Mic off. Tap the mic to start again.');
-      return;
-    }
-    if (!await _speechCanStart()) return;
-    setState(() => _handsFree = true);
-    _micPolicy.rebuilt();
-    _startWatchdog();
-    await _startListening();
+  /// A quick tap does not turn the mic on (tap-to-keep-listening was
+  /// removed). It only reminds you to hold. The tap handler stays on the
+  /// mic so the hold gesture is recognised exactly as before.
+  void _onMicTap() {
+    _setStatus('Hold the mic while you speak.');
   }
 
   /// Hold: push-to-talk. Best in noise: the phone only listens while you
@@ -913,6 +1095,8 @@ class _CarPageState extends State<CarPage> with WidgetsBindingObserver {
   Future<void> _stopListening() async {
     _micWatchdog?.cancel();
     _micWatchdog = null;
+    _micGeneration++; // a waiting restart must not start the mic again
+    _restartScheduled = false;
     _handsFree = false;
     _pushToTalk = false;
     _heard = '';
@@ -924,6 +1108,28 @@ class _CarPageState extends State<CarPage> with WidgetsBindingObserver {
   Future<void> _startListening() async {
     final wanted = _handsFree || _pushToTalk;
     if (!wanted || _mode != ControlMode.voice) return;
+    // One start at a time. Before, the watchdog and a restart could both
+    // start a round at once; the second one cancelled the first and the
+    // phone answered "busy" again and again.
+    if (_starting) {
+      // Holding the mic must still work while a hands-free round is being
+      // started: wait for that start, then start the hold round.
+      if (!_pushToTalk) return;
+      await _startingDone;
+      if (_starting || !_pushToTalk) return;
+    }
+    _starting = true;
+    final done = Completer<void>();
+    _startingDone = done.future;
+    try {
+      await _listenOnce();
+    } finally {
+      _starting = false;
+      done.complete();
+    }
+  }
+
+  Future<void> _listenOnce() async {
     // The previous round may still be closing: end it first, so a new
     // round (or a quick second hold of the mic) always starts listening.
     if (_speech.isListening) await _cancelSpeech();
@@ -939,36 +1145,46 @@ class _CarPageState extends State<CarPage> with WidgetsBindingObserver {
       );
     }
     try {
-      await _speech.listen(
-        onResult: _onSpeechResult,
-        onSoundLevelChange: _onSoundLevel,
-        listenOptions: SpeechListenOptions(
-          localeId: _localeId,
-          partialResults: true, // get words WHILE you are still speaking
-          cancelOnError: false,
-          onDevice: _onDevice,
-          // "search" is tuned for short phrases, better for commands.
-          listenMode: ListenMode.search,
-          listenFor: const Duration(seconds: 30),
-          // Hold-to-talk: don't end just because you paused.
-          pauseFor: Duration(seconds: _pushToTalk ? 10 : 3),
-        ),
-      );
+      await _speech
+          .listen(
+            onResult: _onSpeechResult,
+            onSoundLevelChange: _onSoundLevel,
+            listenOptions: SpeechListenOptions(
+              localeId: _localeId,
+              partialResults: true, // get words WHILE you are still speaking
+              cancelOnError: false,
+              onDevice: _onDevice,
+              // "search" is tuned for short phrases, better for commands.
+              listenMode: ListenMode.search,
+              listenFor: const Duration(seconds: 30),
+              // Hold-to-talk: don't end just because you paused.
+              pauseFor: Duration(seconds: _pushToTalk ? 10 : 3),
+            ),
+          )
+          // Some phones never answer when the mic is stuck. Don't wait
+          // forever: count it as a failure and try again.
+          .timeout(const Duration(seconds: 4));
     } catch (_) {
-      _restartSoon();
+      _micPolicy.error('listen_failed', DateTime.now());
+      _restartSoon(force: true);
     }
   }
 
   /// Keeps hands-free mode going: when Android ends a listening round
   /// (silence, timeout or after a command) a new round starts.
-  void _restartSoon() {
+  void _restartSoon({bool force = false}) {
     if (!_handsFree || _restartScheduled || _resetting) return;
+    // A round that is (re)starting right now ends with an echo "done" from
+    // its own cancel. Restarting on that echo cancelled the new round.
+    if (_starting && !force) return;
     _restartScheduled = true;
+    final gen = _micGeneration;
     // A normal end of a round (also a quiet one) restarts in 0.25 s. Only
     // real failures in a row wait longer (0.3, 0.6, 1.2, 2.4 s), so a busy
     // speech service gets time to recover instead of being hammered.
     final wait = _micPolicy.waitMs();
     Future.delayed(Duration(milliseconds: wait), () async {
+      if (gen != _micGeneration) return; // stopped or rebuilt meanwhile
       _restartScheduled = false;
       if (mounted && !_resetting) await _startListening();
     });
@@ -1005,6 +1221,7 @@ class _CarPageState extends State<CarPage> with WidgetsBindingObserver {
   Future<void> _resetMic({required bool auto}) async {
     if (_resetting) return;
     _resetting = true;
+    _micGeneration++; // drop any restart that was waiting
     if (mounted) {
       setState(() {
         _micLevel = 0;
@@ -1048,7 +1265,7 @@ class _CarPageState extends State<CarPage> with WidgetsBindingObserver {
       if (_micWatchdog == null) _startWatchdog();
       await _startListening();
     } else {
-      _setStatus('Mic restarted. Tap or hold the mic.');
+      _setStatus('Mic restarted. Hold the mic to talk.');
     }
   }
 
@@ -1085,11 +1302,24 @@ class _CarPageState extends State<CarPage> with WidgetsBindingObserver {
     }
   }
 
+  String? _lastMove; // for "again"
+
   void _onVoiceCommand(String command) {
     // Only send. The mic is NOT stopped here: stopping it in the middle of
     // a sentence and starting it again right away made some phones'
     // speech service go deaf. It keeps listening, so "stop" right after
     // "forward" still works, and the round ends by itself after a pause.
+    if (command == 'AGAIN') {
+      final last = _lastMove;
+      if (last == null) {
+        _setStatus('Nothing to repeat yet. Say a move first.');
+        return;
+      }
+      command = last;
+    } else if (!const ['STOP', 'START', 'OFF', 'WHEELS_STRAIGHT', 'TEST_ALL']
+        .contains(command)) {
+      _lastMove = command;
+    }
     _sendVoiceCommand(command);
   }
 
@@ -1133,7 +1363,7 @@ class _CarPageState extends State<CarPage> with WidgetsBindingObserver {
       'error_too_many_requests',
     ];
 
-    if (msg == 'error_permission' || msg == 'error_audio_error') {
+    if (MicRestartPolicy.stopsForGood(msg)) {
       _stopListening();
       _setStatus(
         'The app can\'t use the microphone.\n'
@@ -1153,6 +1383,8 @@ class _CarPageState extends State<CarPage> with WidgetsBindingObserver {
             ? 'Online speech failed. Switched to offline.'
             : 'Offline English isn\'t installed. Switched to online speech.',
       );
+    } else if (MicRestartPolicy.micBusy(msg)) {
+      _setStatus('The mic is busy (a call or another app?). Trying again...');
     } else if (!harmless.contains(msg)) {
       _setStatus(
         'Speech problem: $msg\nSee "Voice not recognised" in the guide.',
@@ -1163,7 +1395,7 @@ class _CarPageState extends State<CarPage> with WidgetsBindingObserver {
       _resetMic(auto: true);
       return;
     }
-    if (_handsFree) _restartSoon();
+    if (_handsFree) _restartSoon(force: true);
   }
 
   // ===================== Stop / mode switch =====================
@@ -1217,6 +1449,12 @@ class _CarPageState extends State<CarPage> with WidgetsBindingObserver {
       'RIGHT': 'Right',
     };
     final text = [names[parts[0]] ?? parts[0]];
+    // "3/28:ZIGZAG" while the test runs
+    if (parts.length > 5 && parts[5] != '-') {
+      final t = parts[5].split(':');
+      text.insert(
+          0, 'Test ${t[0]}${t.length > 1 ? ' ${_commandName(t[1])}' : ''}');
+    }
     if (parts[0] != 'STOP') {
       if (_mode == ControlMode.controller) {
         text.add(parts[1] == 'SLOW' ? 'Slow' : 'Fast');
@@ -1333,7 +1571,7 @@ class _CarPageState extends State<CarPage> with WidgetsBindingObserver {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  // Tap = keep listening. Hold = listen only while held.
+                  // Hold = listen only while held (push to talk).
                   GestureDetector(
                     key: const Key('mic_button'),
                     onTap: _onMicTap,
@@ -1374,9 +1612,7 @@ class _CarPageState extends State<CarPage> with WidgetsBindingObserver {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    _heard.isEmpty
-                        ? 'Tap = keep listening · Hold = push to talk'
-                        : '"$_heard"',
+                    _heard.isEmpty ? 'Hold = push to talk' : '"$_heard"',
                     key: const Key('heard_text'),
                     textAlign: TextAlign.center,
                     maxLines: 2,
@@ -1387,13 +1623,12 @@ class _CarPageState extends State<CarPage> with WidgetsBindingObserver {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  const Text(
-                    'Start · Turn off · Stop\n'
-                    'Forward · Backward · 5 seconds forward/backward\n'
-                    'Forward left/right · Backward left/right\n'
-                    'Drift left · Drift right',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.black54, fontSize: 13),
+                  // The full command list is hidden behind this button.
+                  OutlinedButton.icon(
+                    key: const Key('commands_button'),
+                    onPressed: _showCommands,
+                    icon: const Icon(Icons.list_alt, size: 18),
+                    label: const Text('Commands'),
                   ),
                   const SizedBox(height: 6),
                   Text(
@@ -1418,11 +1653,98 @@ class _CarPageState extends State<CarPage> with WidgetsBindingObserver {
     );
   }
 
+  /// Every voice command, grouped. Shown in a sheet from the bottom when
+  /// you press "Commands". Display only: it does not change what the mic
+  /// understands.
+  static const List<(String, List<String>)> voiceCommandGroups = [
+    ('Basics', ['Start', 'Turn off', 'Stop', 'Again', 'Test']),
+    (
+      'Drive',
+      [
+        'Forward',
+        'Backward',
+        'Forward three',
+        '2 seconds forward',
+        '2 seconds backward',
+        'Forward left',
+        'Forward right',
+        'Backward left',
+        'Backward right',
+      ]
+    ),
+    ('Turns', ['Turn around', 'Wheels left', 'Wheels right']),
+    ('Tricks', ['Zigzag', 'Circle', 'Park', 'Dance']),
+  ];
+
+  void _showCommands() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      backgroundColor: Colors.white,
+      builder: (context) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(context).size.height * 0.75,
+          ),
+          child: SingleChildScrollView(
+            key: const Key('commands_sheet'),
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Voice commands',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Hold the mic and say one of these.',
+                  style: TextStyle(color: Colors.grey, fontSize: 13),
+                ),
+                for (final (title, words) in voiceCommandGroups) ...[
+                  const SizedBox(height: 16),
+                  Text(
+                    title.toUpperCase(),
+                    style: const TextStyle(
+                      color: Colors.blue,
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 1,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final w in words)
+                        Chip(
+                          label: Text(w),
+                          backgroundColor: Colors.blue.shade50,
+                          side: BorderSide.none,
+                          visualDensity: VisualDensity.compact,
+                        ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   // ---- Controller mode: landscape, simple gamepad ----
   //   car state                                   [mic|gamepad]
-  //   [ ▲ ]                                         [ ◀ ][ ▶ ]
-  //   [ ▼ ]           [ Slow | Fast ]
+  //      [ ▲ ]                                   [ ◀ ][ ▶ ]
+  //      [ ▼ ]
+  // Bigger arrows, set a little in from the screen edges.
   // No STOP button: letting go of ▲ / ▼ stops the car.
+  static const double controllerButtonSize = 100; // was 84 (about 20% bigger)
+  static const double controllerEdgeGap = 32; // arrows moved in from the edges
+
   Widget _buildControllerLayout() {
     return Column(
       children: [
@@ -1431,84 +1753,67 @@ class _CarPageState extends State<CarPage> with WidgetsBindingObserver {
           child: Row(
             children: [
               // Left thumb: forward / backward
-              Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  HoldButton(
-                    key: const Key('btn_forward'),
-                    enabled: _engineOn,
-                    icon: Icons.arrow_upward,
-                    pressed: _holdForward,
-                    onChanged: (v) => _setHold(forward: v),
-                  ),
-                  const SizedBox(height: 16),
-                  HoldButton(
-                    key: const Key('btn_backward'),
-                    enabled: _engineOn,
-                    icon: Icons.arrow_downward,
-                    pressed: _holdBackward,
-                    onChanged: (v) => _setHold(backward: v),
-                  ),
-                ],
-              ),
-              // Middle: the Slow / Fast switch (and a hint while the
-              // engine is off)
-              Expanded(
+              Padding(
+                padding: const EdgeInsets.only(left: controllerEdgeGap),
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    if (_connected && !_engineOn)
-                      const Padding(
-                        padding: EdgeInsets.only(bottom: 12),
-                        child: Text(
-                          'Engine off. Tap the power button to start.',
-                          style: TextStyle(color: Colors.grey),
-                        ),
-                      ),
-                    SizedBox(
-                      height: 56,
-                      child: SegmentedButton<int>(
-                        key: const Key('speed_switch'),
-                        showSelectedIcon: false,
-                        segments: const [
-                          ButtonSegment(
-                            value: 0,
-                            label: Text('Slow', style: TextStyle(fontSize: 20)),
-                          ),
-                          ButtonSegment(
-                            value: 1,
-                            label: Text('Fast', style: TextStyle(fontSize: 20)),
-                          ),
-                        ],
-                        selected: {_manualSpeed},
-                        onSelectionChanged: (s) {
-                          setState(() => _manualSpeed = s.first);
-                          _sendControllerState();
-                        },
-                      ),
+                    HoldButton(
+                      key: const Key('btn_forward'),
+                      size: controllerButtonSize,
+                      enabled: _engineOn,
+                      icon: Icons.arrow_upward,
+                      pressed: _holdForward,
+                      onChanged: (v) => _setHold(forward: v),
+                    ),
+                    const SizedBox(height: 16),
+                    HoldButton(
+                      key: const Key('btn_backward'),
+                      size: controllerButtonSize,
+                      enabled: _engineOn,
+                      icon: Icons.arrow_downward,
+                      pressed: _holdBackward,
+                      onChanged: (v) => _setHold(backward: v),
                     ),
                   ],
                 ),
               ),
+              // Middle: empty, with a hint while the engine is off.
+              Expanded(
+                child: Center(
+                  child: (_connected && !_engineOn)
+                      ? const Text(
+                          'Engine off. Tap the power button to start.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: Colors.grey),
+                        )
+                      : const SizedBox.shrink(),
+                ),
+              ),
               // Right thumb: left / right
-              Row(
-                children: [
-                  HoldButton(
-                    key: const Key('btn_left'),
-                    enabled: _engineOn,
-                    icon: Icons.arrow_back,
-                    pressed: _holdLeft,
-                    onChanged: (v) => _setHold(left: v),
-                  ),
-                  const SizedBox(width: 12),
-                  HoldButton(
-                    key: const Key('btn_right'),
-                    enabled: _engineOn,
-                    icon: Icons.arrow_forward,
-                    pressed: _holdRight,
-                    onChanged: (v) => _setHold(right: v),
-                  ),
-                ],
+              Padding(
+                padding: const EdgeInsets.only(right: controllerEdgeGap),
+                child: Row(
+                  children: [
+                    HoldButton(
+                      key: const Key('btn_left'),
+                      size: controllerButtonSize,
+                      enabled: _engineOn,
+                      icon: Icons.arrow_back,
+                      pressed: _holdLeft,
+                      onChanged: (v) => _setHold(left: v),
+                    ),
+                    const SizedBox(width: 12),
+                    HoldButton(
+                      key: const Key('btn_right'),
+                      size: controllerButtonSize,
+                      enabled: _engineOn,
+                      icon: Icons.arrow_forward,
+                      pressed: _holdRight,
+                      onChanged: (v) => _setHold(right: v),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
@@ -1528,9 +1833,11 @@ class HoldButton extends StatefulWidget {
     required this.pressed,
     required this.onChanged,
     this.enabled = true,
+    this.size = 84,
   });
 
   final IconData icon;
+  final double size; // width and height of the square button
   final bool pressed;
   final bool enabled; // grey while the engine is off
   final ValueChanged<bool> onChanged;
@@ -1560,8 +1867,8 @@ class _HoldButtonState extends State<HoldButton> {
       onPointerUp: _up,
       onPointerCancel: _up,
       child: Container(
-        width: 84,
-        height: 84,
+        width: widget.size,
+        height: widget.size,
         decoration: BoxDecoration(
           color: !widget.enabled
               ? Colors.grey.shade200
@@ -1572,7 +1879,7 @@ class _HoldButtonState extends State<HoldButton> {
         ),
         child: Icon(
           widget.icon,
-          size: 48,
+          size: widget.size * 48 / 84,
           color: !widget.enabled
               ? Colors.grey
               : widget.pressed
